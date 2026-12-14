@@ -1,8 +1,9 @@
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [main, native-ports]
   pull_request:
+  workflow_dispatch:
 jobs:
   checks:
     runs-on: ubuntu-24.04
