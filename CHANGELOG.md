@@ -2,7 +2,7 @@
 
 All notable changes to openset-llm. Dates are YYYY-MM-DD.
 
-## Unreleased
+## 0.3.9 (2026-12-14)
 
 Macs with Apple Silicon: the model runs on the GPU through Metal, with speculative decoding on. Native Windows:
 the same engine and kernels, with PowerShell scripts and a one-line install.
