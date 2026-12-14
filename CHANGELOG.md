@@ -4,14 +4,43 @@ All notable changes to openset-llm. Dates are YYYY-MM-DD.
 
 ## Unreleased
 
-Macs with Apple Silicon: the model runs on the GPU through Metal, with speculative decoding on.
+Macs with Apple Silicon: the model runs on the GPU through Metal, with speculative decoding on. Native Windows:
+the same engine and kernels, with PowerShell scripts and a one-line install.
 
 Added
+
+- Native Windows on x86-64 (no WSL): `irm .../get.ps1 | iex`, then `openset-llm`. `install.ps1`, `serve.ps1` and
+  `start.ps1` are the Windows counterparts of `install.sh`, `serve` and `start` (run them as `.\install`,
+  `.\serve`, `.\start`), with the same options, models, checks and defaults; `tests/test_serve_parity.py` and
+  `tests/test_install_ps1.py` hold each pair to the same result. The engine is built with clang (llvm-mingw), which
+  a source build downloads; MSVC is not supported. Built and run by CI on Windows Server runners; **speed is not
+  measured on Windows yet**, and `--multi` is refused there until its output has been checked. Details:
+  [docs/windows.md](docs/windows.md).
+- `kernels/ptq1-os.h`: the mutex, aligned memory and clock the kernels use, for every OS. On Windows aligned memory
+  comes from `_aligned_malloc` and goes back through `_aligned_free`, and the mutex is an `SRWLOCK` (the fork declares
+  its own pthread types there). No change to what any kernel computes.
+- On Windows the model file's pages leave the working set once the weights are repacked (`kernels/ptq1-drop.h`,
+  `GGML_PTQ1_DROP=0` turns it off), as `madvise` does on Linux.
+- Patch 0013: on Windows, resume fingerprints the engine binary (`GetModuleFileNameW`) and keys saved states by the
+  kernel-mode environment variables, as on Linux.
+- `tools/cpuflags.c`: prints the CPU's features under the names Linux uses; the Windows scripts read it where the
+  bash ones read `/proc/cpuinfo`.
+- Prebuilt engines for macOS (Apple Silicon) and Windows (x86-64) on every release, next to the Linux one, and
+  `get.sh` installs on a Mac. `./install.sh --portable` on a Mac builds one engine for every Apple Silicon chip.
+- `--engine-only` for `install.sh` and `install.ps1`: build or fetch the engine and stop (what the release build runs).
+- CI on macOS and Windows runners, and an `engines` workflow that builds the engine with the installer on both,
+  installs the 2B model and talks to the server.
+
+Changed
+
+- The one-line installers, `--prebuilt` and `openset-llm update` use the repository named by `OPENSET_LLM_REPO`
+  (default: this fork).
+- The GGML_PTQ1_THP huge-page modes are Linux only (they always were; the code is now compiled there only).
 
 - macOS on Apple Silicon (16 GB or more): `./install.sh` builds the fork and patches with Metal, `./serve` puts every
   layer on the GPU and drafts 2 tokens ahead, and `./start` opens the chat page with `open`. Measured on an M2 /
   16 GB: 10.37 tok/s with speculation, 6.83 tok/s plain decoding (1.48× per-prompt median, 12 prompts). Intel Macs,
-  Macs under 16 GB, `--portable`, `--prebuilt` and `--bin-url` are refused with a reason; `--kv8` / `--kv6` /
+  and Macs under 16 GB are refused with a reason; `--kv8` / `--kv6` /
   `--kv5`, `--fl128` and `--multi` are CPU-engine features and are refused on a Mac.
   Measured with the default 27B model only; the 16 GB floor applies to the 27B models, and the smaller models
   (`--model 9b`, `4b`, `2b`) are untested on a Mac.

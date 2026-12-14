@@ -12,6 +12,18 @@ Dockerfile text eol=lf
 *.json text eol=lf
 *.jsonl text eol=lf
 
+# The engine sources are hashed to tell a prebuilt engine from a mismatched checkout (install.sh / install.ps1
+# --engine-id), so their bytes must not depend on the platform that checked them out
+kernels/* text eol=lf
+*.c text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.inc text eol=lf
+data/*.txt text eol=lf
+# Windows scripts: PowerShell reads either ending; cmd.exe wants its own
+*.ps1 text eol=lf
+*.cmd text eol=crlf
+
 # Media assets
 *.png binary
 *.gif binary

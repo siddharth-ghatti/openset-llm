@@ -20,7 +20,7 @@
   <a href="https://github.com/opensetlabs/openset-llm/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/opensetlabs/openset-llm?style=flat&color=blue"></a>
   <a href="https://github.com/opensetlabs/openset-llm/graphs/contributors"><img alt="Contributors" src="https://img.shields.io/github/contributors/opensetlabs/openset-llm?color=blueviolet"></a>
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue"></a>
-  <img alt="Platform: Linux x86-64, AVX-512 or AVX2; macOS on Apple Silicon" src="https://img.shields.io/badge/platform-Linux%20x86--64%20%C2%B7%20AVX--512%20or%20AVX2%20%C2%B7%20macOS%20Apple%20Silicon-lightgrey">
+  <img alt="Platform: Linux and Windows on x86-64, AVX-512 or AVX2; macOS on Apple Silicon" src="https://img.shields.io/badge/platform-Linux%20%C2%B7%20Windows%20x86--64%20(AVX--512%20or%20AVX2)%20%C2%B7%20macOS%20Apple%20Silicon-lightgrey">
   <img alt="API: OpenAI-compatible" src="https://img.shields.io/badge/API-OpenAI--compatible-brightgreen">
   <img alt="GPU: none" src="https://img.shields.io/badge/GPU-none-black">
 </p>
@@ -30,11 +30,11 @@
 </p>
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/opensetlabs/openset-llm/main/get.sh | bash
+curl -fsSL https://raw.githubusercontent.com/siddharth-ghatti/openset-llm/main/get.sh | bash
 openset-llm
 ```
 
-<p align="center"><sub>Linux (or WSL2), an x86-64 CPU with AVX-512 (fastest) or AVX2. No clone and no compiler: it installs the engine already built, downloads the model, then opens a chat page. The default is the 27B model (8 GB of RAM); <a href="#pick-your-model">smaller ones</a> run in less. On a Mac with Apple Silicon and 16 GB, build from source: <a href="docs/install.md#mac">Mac</a>.</sub></p>
+<p align="center"><sub>Linux (or WSL2) on an x86-64 CPU with AVX-512 (fastest) or AVX2, or a Mac with Apple Silicon and 16 GB (<a href="docs/install.md#mac">Mac</a>). No clone and no compiler: it installs the engine already built, downloads the model, then opens a chat page. The default is the 27B model (8 GB of RAM); <a href="#pick-your-model">smaller ones</a> run in less. On Windows, natively, in PowerShell: <code>irm https://raw.githubusercontent.com/siddharth-ghatti/openset-llm/main/get.ps1 | iex</code> (<a href="docs/windows.md">Windows</a>).</sub></p>
 
 | **17–20 tok/s** | **41–44 tok/s** | **4.2–4.3× / 3.1×** | **8 GB, no GPU** |
 |---|---|---|---|
@@ -81,16 +81,24 @@ give up is stated in [docs/models.md](docs/models.md#quality), not hidden.
 ## Quick start
 
 **One command, no clone and no compiler** (x86-64 Linux or WSL2 with glibc 2.35 or newer: Ubuntu 22.04, Debian 12
-and later). You can read the script first: [get.sh](get.sh).
+and later; or macOS on Apple Silicon). You can read the script first: [get.sh](get.sh).
 
 ```sh
 # the 27B model (default): ~7.3 GB download, needs 8 GB of RAM
-curl -fsSL https://raw.githubusercontent.com/opensetlabs/openset-llm/main/get.sh | bash
+curl -fsSL https://raw.githubusercontent.com/siddharth-ghatti/openset-llm/main/get.sh | bash
 
 # or the 9B model: ~4.7 GB download, needs 4 GB of RAM
-curl -fsSL https://raw.githubusercontent.com/opensetlabs/openset-llm/main/get.sh | OPENSET_LLM_MODEL=9b bash
+curl -fsSL https://raw.githubusercontent.com/siddharth-ghatti/openset-llm/main/get.sh | OPENSET_LLM_MODEL=9b bash
 
 openset-llm          # opens a chat page at http://127.0.0.1:8080
+```
+
+**Windows, natively** (64-bit Windows 10 or 11 on an Intel or AMD CPU; no WSL). In PowerShell; you can read the
+script first: [get.ps1](get.ps1). What works and what is not measured yet: [docs/windows.md](docs/windows.md).
+
+```powershell
+irm https://raw.githubusercontent.com/siddharth-ghatti/openset-llm/main/get.ps1 | iex
+openset-llm
 ```
 
 Add another model later, and choose per run:
@@ -242,6 +250,7 @@ context on 8 GB. Memory budget, long context, `--multi` and LoRA adapters: [docs
 | Intel Xeon Cascade Lake / Cooper Lake | partial fast path (AVX-512 VNNI, no VBMI) | 0.67–0.82× the full path, measured with that build on Ice Lake / Zen 4 boxes |
 | Intel Core (12th gen and newer, and older ones without AVX-512), AMD Zen 1 to 3, Skylake-SP / -X | 256-bit kernels (AVX2, AVX-VNNI where present) | measured on Ice Lake server VMs with AVX-512 disabled: 0.7× of the AVX-512 path for the 27B model, 3.5× the fork's own kernel |
 | ARM64 Linux | fallback: the fork's kernel | builds; untested |
+| Any of the x86-64 rows above, on Windows 10 / 11 | the same kernels as on Linux | built and run by CI on Windows Server; speed not measured yet ([Windows](docs/windows.md)) |
 | Apple Silicon (macOS, 16 GB or more) | GPU through Metal, with our multi-token kernel for speculation | 27B model measured on an M2: 10.4 tok/s, 6.8 with plain decoding ([Mac](docs/install.md#mac)) |
 
 The full table, every measurement and the commands for AVX2 machines: [docs/cpus.md](docs/cpus.md).
@@ -297,6 +306,7 @@ five minutes:
 | [docs/models.md](docs/models.md) | every model: files, memory, speed, quality, what was not measured |
 | [docs/benchmarks.md](docs/benchmarks.md) | the 27B benchmark in full: engines, long context, agent loops, quality |
 | [docs/install.md](docs/install.md) | Linux, Docker, Windows (WSL2), Mac, cloud, prebuilt binaries |
+| [docs/windows.md](docs/windows.md) | Native Windows: install, build from source, what is and is not measured |
 | [docs/mac-cpu-mode.md](docs/mac-cpu-mode.md) | `./serve --cpu` on a Mac: the opt-in NEON CPU mode, its speed and limits |
 | [docs/integrations.md](docs/integrations.md) | OpenAI SDK, curl, coding agents, Open WebUI |
 | [docs/tuning.md](docs/tuning.md) | memory budget, long context, `--multi`, LoRA adapters |
@@ -320,7 +330,7 @@ openset-llm is built in the open. The last three releases (0.3.5 to 0.3.7) were 
 
 What is being worked on in the open. No dates: each lands when it is measured and reviewed.
 
-- **Native Windows** ([#170](https://github.com/opensetlabs/openset-llm/pull/170), [#161](https://github.com/opensetlabs/openset-llm/pull/161))
+- **Native Windows: measurements on real PCs, and `--multi`** (the port: [docs/windows.md](docs/windows.md); earlier work: [#170](https://github.com/opensetlabs/openset-llm/pull/170), [#161](https://github.com/opensetlabs/openset-llm/pull/161))
 - **ARM64 kernels** ([#11](https://github.com/opensetlabs/openset-llm/issues/11))
 - **More models** ([#156](https://github.com/opensetlabs/openset-llm/issues/156))
 - **Guides for coding agents, gateways and metrics** ([#15](https://github.com/opensetlabs/openset-llm/pull/15), [#28](https://github.com/opensetlabs/openset-llm/pull/28), [#196](https://github.com/opensetlabs/openset-llm/pull/196))

@@ -1,7 +1,7 @@
 # Installing and running
 
 The short version is in the [README](../README.md#quick-start). This page has every route: one command, from source,
-Docker, Windows (WSL2), prebuilt engines, and how to check an install.
+Docker, Windows (native or WSL2), Mac, prebuilt engines, and how to check an install.
 
 Every route installs the default 27B model unless you name another: `./install.sh --model 9b` in a clone,
 `OPENSET_LLM_MODEL=9b` in front of the one-line install, or `openset-llm install --model 9b` afterwards
@@ -40,6 +40,16 @@ From release 0.3.4 on, each release also publishes this image, so you can skip t
 docker run --rm -p 127.0.0.1:8080:8080 -v openset-llm-models:/data/models ghcr.io/opensetlabs/openset-llm
 ```
 
+**Windows (native).** No WSL: the same engine and kernels, built for Windows, with PowerShell scripts in place of the
+bash ones. In PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/siddharth-ghatti/openset-llm/main/get.ps1 | iex
+openset-llm
+```
+
+Requirements, building from source and what is not measured there yet: [windows.md](windows.md).
+
 **Windows (WSL2).** WSL2 gets half of your RAM by default, so on a 16 GB PC raise it first. In PowerShell:
 
 ```powershell
@@ -55,10 +65,16 @@ memory=10GB
 Then, in the Ubuntu shell, run the Linux one-liner above. Clone into your Linux home (`~`), not `/mnt/c`: reading the
 model through `/mnt/c` is much slower. Most laptop CPUs (Intel 12th gen and newer) have no AVX-512 and get the 256-bit kernels.
 
-<a name="mac"></a>**Mac (Apple Silicon).** Needs an M1 or newer, 16 GB of memory, ~15 GB free disk while installing,
-and the Xcode Command Line Tools (`xcode-select --install`; they include git and the compiler). Without cmake
-installed, `install.sh` fetches it into a private Python environment. The macOS `bash` is fine. There is no prebuilt
-engine for the Mac, so it is built from a clone:
+<a name="mac"></a>**Mac (Apple Silicon).** Needs an M1 or newer, 16 GB of memory and ~15 GB free disk while installing. The one-line
+install fetches the engine already built (one build for every Apple Silicon chip), so it needs no compiler:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/siddharth-ghatti/openset-llm/main/get.sh | bash
+```
+
+To build it on your Mac instead (tuned to its chip), you need the Xcode Command Line Tools (`xcode-select --install`;
+they include git and the compiler). Without cmake installed, `install.sh` fetches it into a private Python
+environment. The macOS `bash` is fine.
 
 ```sh
 git clone https://github.com/opensetlabs/openset-llm && cd openset-llm && ./install.sh && ./serve

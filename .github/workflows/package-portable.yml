@@ -1,29 +1,26 @@
 name: package-portable
 
-# Builds the portable x86-64 engine (every kernel variant, chosen at run time; no model weights) and packs it for
-# ./install.sh --prebuilt and --bin-url. Runs when a release is published, and attaches the tarball and its checksum
-# to that release. It can also be started by hand; then the tarball is only kept as a workflow artifact.
+# Builds the portable engines (no model weights) and packs them for ./install.sh --prebuilt and --bin-url:
+#   openset-llm-linux-x86_64.tar.gz    every x86-64 kernel variant, chosen at run time
+#   openset-llm-macos-arm64.tar.gz     Apple Silicon (Metal; M1 and newer)
+#   openset-llm-windows-x86_64.zip     every x86-64 kernel variant, chosen at run time
+# Runs when a release is published, and attaches the archives and one SHA256SUMS to that release. It can also be
+# started by hand; then the archives are only kept as workflow artifacts.
 
 on:
   release:
     types: [published]
   workflow_dispatch:
-    inputs:
-      tarball_name:
-        description: "Output tarball filename"
-        required: false
-        default: "openset-llm-linux-x86_64.tar.gz"
 
 permissions:
   contents: read
-
-env:
-  TARBALL_NAME: ${{ inputs.tarball_name || 'openset-llm-linux-x86_64.tar.gz' }}
 
 jobs:
   build-portable-linux:
     # the oldest runner image: the binaries need its glibc or newer
     runs-on: ubuntu-22.04
+    env:
+      ARCHIVE: openset-llm-linux-x86_64.tar.gz
     steps:
       - uses: actions/checkout@v7
 
@@ -54,34 +51,103 @@ jobs:
           done
           LD_LIBRARY_PATH="$HOME/.openset-llm/bin" "$HOME/.openset-llm/bin/llama-server" --version
 
-      - name: Pack tarball and SHA256SUMS
-        run: |
-          bash scripts/package.sh "$TARBALL_NAME"
-          sha256sum "$TARBALL_NAME" > SHA256SUMS
-          cat SHA256SUMS
+      - name: Pack
+        run: bash scripts/package.sh "$ARCHIVE"
 
-      - name: Upload portable artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: openset-llm-portable-linux-x86_64
+          name: engine-linux-x86_64
+          path: ${{ env.ARCHIVE }}
+          retention-days: 14
+
+  build-portable-macos:
+    runs-on: macos-15   # Apple Silicon
+    env:
+      ARCHIVE: openset-llm-macos-arm64.tar.gz
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the Apple Silicon engine (no model weights)
+        run: |
+          [ "$(uname -m)" = arm64 ] || { echo "this job needs an Apple Silicon runner"; exit 1; }
+          brew install ninja
+          ./install.sh --portable --engine-only
+          # nothing outside the system may be linked in: another Mac has no Homebrew
+          if otool -L "$HOME/.openset-llm/bin/llama-server" | grep -E '/opt/homebrew|/usr/local'; then
+            echo "the engine links a library other Macs do not have"; exit 1
+          fi
+          "$HOME/.openset-llm/bin/llama-server" --version
+
+      - name: Pack
+        run: bash scripts/package.sh "$ARCHIVE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-macos-arm64
+          path: ${{ env.ARCHIVE }}
+          retention-days: 14
+
+  build-portable-windows:
+    runs-on: windows-2025
+    env:
+      ARCHIVE: openset-llm-windows-x86_64.zip
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the portable x86-64 engine (no model weights)
+        shell: cmd
+        run: |
+          call install.cmd --portable --engine-only || exit /b 1
+          "%USERPROFILE%\.openset-llm\bin\cpuflags.exe"
+          "%USERPROFILE%\.openset-llm\bin\llama-server.exe" --version
+
+      - name: Pack
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1 %ARCHIVE%
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-windows-x86_64
+          path: ${{ env.ARCHIVE }}
+          retention-days: 14
+
+  checksums:
+    needs: [build-portable-linux, build-portable-macos, build-portable-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: engine-*
+          merge-multiple: true
+      - name: SHA256SUMS
+        run: |
+          sha256sum openset-llm-linux-x86_64.tar.gz openset-llm-macos-arm64.tar.gz openset-llm-windows-x86_64.zip > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
           path: |
-            ${{ env.TARBALL_NAME }}
+            openset-llm-linux-x86_64.tar.gz
+            openset-llm-macos-arm64.tar.gz
+            openset-llm-windows-x86_64.zip
             SHA256SUMS
           retention-days: 14
 
   attach-to-release:
-    # only this job may write to the repository, and only to add the two files to the release that triggered it
+    # only this job may write to the repository, and only to add the files to the release that triggered it
     if: github.event_name == 'release'
-    needs: build-portable-linux
+    needs: checksums
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: openset-llm-portable-linux-x86_64
-      - name: Attach the tarball and its checksum to the release
+          name: release-files
+      - name: Attach the engines and their checksums to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" "$TARBALL_NAME" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+        run: |
+          gh release upload "$TAG" openset-llm-linux-x86_64.tar.gz openset-llm-macos-arm64.tar.gz \
+            openset-llm-windows-x86_64.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

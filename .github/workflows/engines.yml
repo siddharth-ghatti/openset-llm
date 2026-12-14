@@ -1,0 +1,94 @@
+name: engines
+
+# Builds the engine with the installer on macOS (Apple Silicon) and Windows (x86-64), installs the smallest model,
+# and talks to the server: the check that these platforms work end to end, on real machines. Heavier than ci (a full
+# compile and a 0.4 GB download per platform), so it runs when something the engine is made of changes, or by hand.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, native-ports]
+    paths: ['kernels/**', 'patches/**', 'tools/**', 'install.sh', 'install.ps1', 'serve', 'serve.ps1', 'start', 'start.ps1',
+            '*.cmd', 'scripts/package.*', 'scripts/smoke-test.sh', '.github/workflows/engines.yml']
+  pull_request:
+    paths: ['kernels/**', 'patches/**', 'tools/**', 'install.sh', 'install.ps1', 'serve', 'serve.ps1',
+            '.github/workflows/engines.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and install (portable engine, 2B model)
+        run: |
+          brew install ninja
+          ./install.sh --portable --model 2b
+      - name: Serve on the CPU kernel and answer
+        # hosted Macs are virtual machines: Metal is not dependable there, the NEON kernel (--cpu) is
+        run: |
+          ./serve --cpu --port 8097 --no-webui > serve.log 2>&1 &
+          for _ in $(seq 1 120); do curl -fsS http://127.0.0.1:8097/health >/dev/null 2>&1 && break; sleep 1; done
+          bash scripts/smoke-test.sh http://127.0.0.1:8097 || { tail -40 serve.log; exit 1; }
+      - name: Pack, then install the packed engine somewhere else
+        run: |
+          bash scripts/package.sh engine.tar.gz
+          OPENSET_LLM_HOME="$RUNNER_TEMP/second" ./install.sh --bin-url "file://$PWD/engine.tar.gz" --engine-only
+          "$RUNNER_TEMP/second/bin/llama-server" --version
+
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and install (portable engine, 2B model)
+        shell: cmd
+        run: |
+          call install.cmd --portable --model 2b || (type "%USERPROFILE%\.openset-llm\build.log" & exit /b 1)
+          "%USERPROFILE%\.openset-llm\bin\cpuflags.exe" --name
+          "%USERPROFILE%\.openset-llm\bin\cpuflags.exe"
+      - name: Kernels match the scalar reference (the compiler the installer fetched)
+        shell: pwsh
+        run: |
+          $tc = Get-ChildItem "$HOME\.openset-llm\toolchain" -Directory | Select-Object -First 1
+          $env:PATH = "$($tc.FullName)\bin;$env:PATH"
+          python -m unittest -v tests/test_kernel_avx2.py
+      - name: Serve and answer, with our kernels and with the fork's own
+        shell: pwsh
+        run: |
+          function Ask([string]$mode) {
+            $env:GGML_PTQ1_FAST = $mode
+            $server = Start-Process -FilePath "$PWD\serve.cmd" -ArgumentList '--port', '8097', '--no-webui' -PassThru -NoNewWindow `
+              -RedirectStandardOutput "serve-$mode.out" -RedirectStandardError "serve-$mode.err"
+            try {
+              $up = $false
+              foreach ($i in 1..180) {
+                try { if ((Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:8097/health).StatusCode -eq 200) { $up = $true; break } } catch { }
+                Start-Sleep -Seconds 1
+              }
+              if (-not $up) { Get-Content "serve-$mode.err" -Tail 40; throw "the server did not come up (GGML_PTQ1_FAST=$mode)" }
+              $body = @{ messages = @(@{ role = 'user'; content = 'Write two sentences about the sea.' }); max_tokens = 48; temperature = 0 } | ConvertTo-Json -Depth 4
+              $reply = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8097/v1/chat/completions -ContentType 'application/json' -Body $body
+              $text = $reply.choices[0].message.content
+              if (-not $text) { throw "empty reply (GGML_PTQ1_FAST=$mode)" }
+              "GGML_PTQ1_FAST=$mode  $([math]::Round($reply.timings.predicted_per_second, 1)) tok/s  $text"
+              return $text
+            } finally {
+              Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force
+              Start-Sleep -Seconds 2
+            }
+          }
+          $ours = Ask '1'
+          $fork = Ask '0'
+          if ($ours[-1] -ne $fork[-1]) { 'note: the two kernels gave different text (the float summation order differs)' }
+      - name: Pack, then install the packed engine somewhere else
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1 engine.zip
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:OPENSET_LLM_HOME = "$env:RUNNER_TEMP\second"
+          $url = 'file:///' + ("$PWD\engine.zip" -replace '\\', '/')
+          cmd /c "install.cmd --bin-url $url --engine-only"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$env:OPENSET_LLM_HOME\bin\llama-server.exe" --version

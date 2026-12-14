@@ -12,6 +12,8 @@
 #   ./install.sh --no-mtp        # skip the speculative-decoding head (saves 1.4 GB of download; 1.4-1.9x slower)
 #   ./install.sh --check         # only print what this machine will get, then exit
 #   ./install.sh --model-only    # keep the engine already in $OPENSET_LLM_HOME/bin, just fetch + prepare the model
+#   ./install.sh --engine-only   # build or fetch the engine and stop: no model, and no check of this machine's RAM
+#                                #   (what a release build runs before scripts/package.sh)
 #   ./install.sh --model ID      # which model to prepare (also OPENSET_LLM_MODEL=ID); ./serve then starts it by default:
 #                                #   27b      Ternary Bonsai 2 27B   (the default; 8 GB of RAM, 7.3 GB of download)
 #                                #   27b-2.5  Ternary Bonsai 2.5 27B (8 GB of RAM, 6.2 GB of download)
@@ -35,7 +37,7 @@ ENGINE_DISK_GB=2        # what the engine needs on its own: the free-disk floor 
 MIN_RAM_KB_MAC=15000000
 OS=$(uname -s)
 
-PORTABLE=0; BIN_URL=${OPENSET_LLM_BIN_URL:-}; MTP=1; CHECK_ONLY=0; MODEL_ONLY=0; PREBUILT=0; ENGINE_ID_ONLY=0
+PORTABLE=0; BIN_URL=${OPENSET_LLM_BIN_URL:-}; MTP=1; CHECK_ONLY=0; MODEL_ONLY=0; PREBUILT=0; ENGINE_ID_ONLY=0; ENGINE_ONLY=0
 RELEASE_URL=${OPENSET_LLM_RELEASE_URL:-https://github.com/${OPENSET_LLM_REPO:-siddharth-ghatti/openset-llm}/releases/latest/download}
 # the engine --prebuilt fetches: one per platform a release is built for ("" = none for this machine)
 case $OS-$(uname -m) in
@@ -52,9 +54,10 @@ while [ $# -gt 0 ]; do
     --no-mtp) MTP=0 ;;
     --check) CHECK_ONLY=1 ;;
     --model-only) MODEL_ONLY=1 ;;
+    --engine-only) ENGINE_ONLY=1 ;;
     --model) [ $# -ge 2 ] || { echo "--model needs a model id (27b, 27b-2.5, 9b, 4b or 2b)" >&2; exit 2; }; MODEL=$2; shift ;;
     --model=*) MODEL=${1#--model=} ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -67,6 +70,7 @@ sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else sh
 # What the engine is built from: the pinned fork commit, the patches and the kernels. Not this script, not the docs.
 engine_id() { echo "$FORK_SHA $(cat "$HERE/patches/apply.sh" "$HERE"/patches/*.patch "$HERE"/kernels/* | cksum | cut -d' ' -f1)"; }
 if [ "$ENGINE_ID_ONLY" = 1 ]; then engine_id; exit 0; fi
+[ "$ENGINE_ONLY" = 0 ] || [ "$MODEL_ONLY" = 0 ] || die "--engine-only and --model-only cannot be used together"
 if [ "$PREBUILT" = 1 ]; then
   [ -z "$BIN_URL" ] || die "--prebuilt and --bin-url cannot be used together"
   [ "$PORTABLE" = 0 ] || die "--prebuilt and --portable cannot be used together"
@@ -177,11 +181,12 @@ if [ -r /sys/fs/cgroup/memory.max ]; then           # containers: the cgroup lim
 fi
 say "RAM: $((mem_kb / 1024)) MiB"
 say "Model: $MODEL"
-if [ "$OS" = Darwin ] && [ "$MIN_RAM_KB" -ge 7600000 ] && [ "$mem_kb" -lt "$MIN_RAM_KB_MAC" ]; then
+if [ "$ENGINE_ONLY" = 1 ]; then
+  :   # no model will be loaded by this run: the machine's RAM does not matter
+elif [ "$OS" = Darwin ] && [ "$MIN_RAM_KB" -ge 7600000 ] && [ "$mem_kb" -lt "$MIN_RAM_KB_MAC" ]; then
   die "on a Mac the $MODEL model needs at least 16 GB of RAM (found $((mem_kb / 1024)) MiB).
        The model runs on the GPU, and macOS lets the GPU keep only part of RAM resident: too little for the 6.2 GB model here."
-fi
-if [ "$mem_kb" -lt "$MIN_RAM_KB" ]; then
+elif [ "$mem_kb" -lt "$MIN_RAM_KB" ]; then
   hint=; small=
   if [ "$MIN_RAM_KB" -gt 3500000 ] && [ "$mem_kb" -ge 3500000 ]; then small=9b
   elif [ "$MIN_RAM_KB" -gt 1800000 ] && [ "$mem_kb" -ge 1800000 ]; then small=2b; fi
@@ -200,14 +205,14 @@ done
 # A model file at model.gguf means the download and graft below are skipped (the model phase
 # tests the same path); this check does not look inside it, so an existing file that is not a model
 # still fails later, as it did before.
-if [ -f "$MDIR/model.gguf" ]; then
+if [ -f "$MDIR/model.gguf" ] || [ "$ENGINE_ONLY" = 1 ]; then
   need=$ENGINE_DISK_GB   # no download, no graft left: only the engine
 else
   need=$((MIN_DISK_GB - have_gb))
 fi
 [ "$need" -lt "$ENGINE_DISK_GB" ] && need=$ENGINE_DISK_GB
 [ "$free_gb" -ge "$need" ] || die "need ~${need} GB free disk under $PREFIX (found ${free_gb} GB). Set OPENSET_LLM_HOME to put it elsewhere."
-mkdir -p "$MDIR"   # only now: a run that stops at a check above leaves no empty model folder behind
+[ "$ENGINE_ONLY" = 1 ] || mkdir -p "$MDIR"   # only now: a run that stops at a check above leaves no empty model folder behind
 
 # ---------------------------------------------------------------- tools
 SUDO=; [ "$(id -u)" = 0 ] || { command -v sudo >/dev/null && sudo -n true 2>/dev/null && SUDO=sudo; }
@@ -229,7 +234,7 @@ fi
 NEED_GIT=$BUILD
 # Will this run graft a head onto the model it was asked for? Decided from that model's own folder, so installing a
 # second model next to a finished one still gets git and the Python modules the graft needs.
-GRAFT=0; [ "$MTP" = 1 ] && [ "$HEAD" = graft ] && [ ! -f "$MDIR/model.gguf" ] && GRAFT=1
+GRAFT=0; [ "$ENGINE_ONLY" = 0 ] && [ "$MTP" = 1 ] && [ "$HEAD" = graft ] && [ ! -f "$MDIR/model.gguf" ] && GRAFT=1
 if [ "$GRAFT" = 1 ] && [ ! -d "$PREFIX/llama.cpp/gguf-py" ]; then NEED_GIT=1; fi
 if [ "$NEED_GIT" = 1 ]; then command -v git >/dev/null || need_tools+=(git); fi
 if [ "$BUILD" = 1 ]; then
@@ -407,6 +412,7 @@ if [ "$BUILD" = 1 ]; then
   publish_bin_update
 fi
 [ -x "$PREFIX/bin/llama-server" ] || die "no llama-server in $PREFIX/bin"
+if [ "$ENGINE_ONLY" = 1 ]; then say "Done. Engine in $PREFIX/bin (no model: --engine-only)"; exit 0; fi
 
 # ---------------------------------------------------------------- model
 M=$MDIR
