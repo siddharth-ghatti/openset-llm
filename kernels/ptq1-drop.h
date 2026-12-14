@@ -7,6 +7,7 @@
 // would see zeros, which could only change draft proposals, never the verified output). Pages shared with a
 // neighbouring tensor are kept (the range is rounded inward). Outputs unchanged by construction.
 // macOS: the same call only deactivates the pages of a file-backed mapping (see ptq1d_drop); nothing is discarded.
+// Windows: the pages of the mapped model file leave the working set (VirtualUnlock); nothing is discarded.
 // GGML_PTQ1_DROP=2 logs each drop to stderr.
 #pragma once
 #include <stdint.h>
@@ -20,6 +21,14 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #include <libproc.h>
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 
 static int ptq1d_on_cache = -1;
@@ -74,6 +83,24 @@ static inline void ptq1d_drop(const void * p, size_t n, int anon_ok) {
     if (proc_regionfilename(getpid(), (uint64_t) a, path, sizeof path) <= 0) return;
     const int rc = madvise((void *) a, b - a, MADV_DONTNEED);
     if (ptq1d_on() >= 2) fprintf(stderr, "ptq1 drop: %zu KiB file source pages at %p (rc %d)\n", (size_t) (b - a) >> 10, p, rc);
+#elif defined(_WIN32)
+    // Windows: the model is a read-only view of a mapped file (MEM_MAPPED). VirtualUnlock on pages that are not locked
+    // takes them out of the working set; they stay in the file cache and are read back if anything touches them, so
+    // no data is discarded. Without it the mapped file and the repacked copy both count against RAM. Private memory
+    // is left alone: Windows has no call that hands it back and reads as zeros afterwards.
+    (void) anon_ok;
+    if (!p || !n || !ptq1d_on()) return;
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    const uintptr_t pg = (uintptr_t) si.dwPageSize;
+    const uintptr_t a = ((uintptr_t) p + pg - 1) & ~(pg - 1), b = ((uintptr_t) p + n) & ~(pg - 1);
+    if (b <= a) return;
+    MEMORY_BASIC_INFORMATION mbi;
+    if (VirtualQuery((LPCVOID) a, &mbi, sizeof mbi) != sizeof mbi) return;
+    if (mbi.Type != MEM_MAPPED || mbi.State != MEM_COMMIT || mbi.Protect != PAGE_READONLY) return;
+    if ((uintptr_t) mbi.BaseAddress + mbi.RegionSize < b) return;       // the range must lie inside this one view
+    const BOOL rc = VirtualUnlock((LPVOID) a, b - a);                   // "fails" with ERROR_NOT_LOCKED: that is the trim
+    if (ptq1d_on() >= 2) fprintf(stderr, "ptq1 drop: %zu KiB file source pages at %p (rc %d, error %lu)\n", (size_t) (b - a) >> 10, p,
+                                 (int) rc, (unsigned long) GetLastError());
 #else
     (void) p; (void) n; (void) anon_ok;
 #endif

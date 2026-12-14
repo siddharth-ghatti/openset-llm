@@ -17,22 +17,30 @@ VARIANTS = {
 }
 
 
-def cpu_flags():
+def cpu_flags(compiler=None):
+    """This CPU's feature flags under their Linux names: from /proc/cpuinfo, or where there is none (Windows) from
+    tools/cpuflags.c, the program install.ps1 and serve.ps1 use for the same question."""
     try:
         for line in Path('/proc/cpuinfo').read_text().splitlines():
             if line.startswith('flags'):
                 return set(line.split(':', 1)[1].split())
     except OSError:
         pass
+    if compiler and platform.machine() in ('x86_64', 'AMD64'):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'cpuflags.exe'
+            if subprocess.run([compiler, '-O2', str(ROOT / 'tools/cpuflags.c'), '-o', str(exe)],
+                              capture_output=True).returncode == 0:
+                return set(subprocess.run([str(exe)], capture_output=True, text=True).stdout.split())
     return set()
 
 
 class Avx2Kernel(unittest.TestCase):
     def test_kernels_match_the_scalar_reference(self):
         compiler = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
-        flags = cpu_flags()
         if platform.machine() not in ('x86_64', 'AMD64') or not compiler:
             self.skipTest('needs an x86-64 C compiler')
+        flags = cpu_flags(compiler)
         if not {'avx2', 'fma', 'f16c'} <= flags:
             self.skipTest('this CPU has no AVX2 + FMA + F16C')
         ran = []
@@ -40,7 +48,7 @@ class Avx2Kernel(unittest.TestCase):
             for name, (extra, needs) in VARIANTS.items():
                 if not set(needs) <= flags:
                     continue
-                exe = Path(tmp) / f'kernel-{name}'
+                exe = Path(tmp) / f'kernel-{name}.exe'   # the suffix Windows needs; harmless elsewhere
                 build = subprocess.run([compiler, *BASE, *extra, '-I', str(ROOT / 'kernels'),
                                         str(ROOT / 'tests/kernel_avx2.c'), '-o', str(exe), '-lm'],
                                        capture_output=True, text=True)

@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+from hosts import linux_host
+
 ROOT = Path(__file__).resolve().parents[1]
 GGUF_STUB = b"GGUF\x03\x00\x00\x00fixture"
 HF = "https://huggingface.co/prism-ml/"
@@ -26,6 +28,7 @@ PINNED = {
 }
 
 
+@linux_host
 class InstallModelChoice(unittest.TestCase):
     """./install.sh --model ID (or OPENSET_LLM_MODEL): the 27B stays the default, at the path it always had; every
     other model goes to its own folder. Installing one model never removes another, and the model ./serve starts by default
@@ -271,6 +274,7 @@ class InstallModelChoice(unittest.TestCase):
         self.assertNotIn("A smaller model", nothing.stderr)
 
 
+@linux_host
 class ServeModelChoice(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -385,6 +389,7 @@ class ServeModelChoice(unittest.TestCase):
         self.assertIn('on < 7 GB RAM: speculation off', notes)
 
 
+@linux_host
 class StartModelChoice(unittest.TestCase):
     """./start --model ID installs that model the first time. With an engine already in place (built here, or the
     prebuilt one get.sh fetched, which has no compiler next to it) it must fetch the model only."""

@@ -23,9 +23,10 @@
 
 #if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VNNI__)
 #include <immintrin.h>
-#include <pthread.h>
-#include <time.h>
-#include <sys/mman.h>
+#include "ptq1-os.h"
+#if defined(__linux__)
+#include <sys/mman.h>   // ptq1-panel.inc: huge pages for the repacked weights (GGML_PTQ1_THP)
+#endif
 
 #define PTQ1F_CHUNK 320          // trits per 64-byte chunk
 #define PTQ1F_COLS  8            // tokens per decode pass
@@ -38,7 +39,7 @@ typedef struct ptq1f_entry {
 } ptq1f_entry;
 
 static ptq1f_entry * ptq1f_list = NULL;
-static pthread_mutex_t ptq1f_mu = PTHREAD_MUTEX_INITIALIZER;
+static ptq1_mutex ptq1f_mu = PTQ1_MUTEX_INIT;
 static int ptq1f_enabled_cache = -1;
 
 #ifndef PTQ1F_MIN
@@ -333,9 +334,9 @@ static bool ptq1f_mul_mat(const struct ggml_compute_params * params, struct ggml
 
     // all threads read the registry before anyone can write it (writes happen after a barrier)
     ptq1f_entry * e = NULL;
-    pthread_mutex_lock(&ptq1f_mu);
+    ptq1_lock(&ptq1f_mu);
     for (ptq1f_entry * it = ptq1f_list; it; it = it->next) if (it->src == src0->data) { e = it; break; }
-    pthread_mutex_unlock(&ptq1f_mu);
+    ptq1_unlock(&ptq1f_mu);
     if (!e) {
         ggml_barrier(params->threadpool);
         if (ith == 0) {
@@ -343,13 +344,13 @@ static bool ptq1f_mul_mat(const struct ggml_compute_params * params, struct ggml
             ne->src = src0->data; ne->rows = rows; ne->k = k;
             ne->n_chunks = (k + PTQ1F_CHUNK - 1) / PTQ1F_CHUNK;
             ne->row_stride = (ne->n_chunks * 64 + (k / 128) * 2 + 63) / 64 * 64;
-            ne->packed = aligned_alloc(64, (size_t) (ne->row_stride * rows));
-            pthread_mutex_lock(&ptq1f_mu); ne->next = ptq1f_list; ptq1f_list = ne; pthread_mutex_unlock(&ptq1f_mu);
+            ne->packed = ptq1_aligned_alloc(64, (size_t) (ne->row_stride * rows));
+            ptq1_lock(&ptq1f_mu); ne->next = ptq1f_list; ptq1f_list = ne; ptq1_unlock(&ptq1f_mu);
         }
         ggml_barrier(params->threadpool);
-        pthread_mutex_lock(&ptq1f_mu);
+        ptq1_lock(&ptq1f_mu);
         for (ptq1f_entry * it = ptq1f_list; it; it = it->next) if (it->src == src0->data) { e = it; break; }
-        pthread_mutex_unlock(&ptq1f_mu);
+        ptq1_unlock(&ptq1f_mu);
         const int64_t per = (rows + nth - 1) / nth;
         ptq1f_repack_rows(e, PTQ1F_MIN(rows, ith * per), PTQ1F_MIN(rows, (ith + 1) * per));
     }

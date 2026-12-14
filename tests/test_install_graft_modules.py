@@ -5,9 +5,12 @@ import subprocess
 import tempfile
 import unittest
 
+from hosts import linux_host
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@linux_host
 class InstallRegression(unittest.TestCase):
     """install.sh runs the MTP graft with `python3 -I`, which sees neither the user's site-packages (pip install
     --user) nor PYTHONPATH. The check that decides whether a venv is needed has to look in the same mode."""

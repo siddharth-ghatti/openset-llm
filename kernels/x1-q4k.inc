@@ -6,6 +6,7 @@
 // verify decides every output token, so outputs cannot change; only draft acceptance could, and only on near-ties.
 // The weights must be plain q4_K (run with LLAMA_ARG_REPACK=0 so ggml's CPU_REPACK does not own them); the panels are
 // built once per tensor on first use (~0.2 s for the 27B's MTP layer).
+#include "ptq1-os.h"
 #include <mutex>
 #include <vector>
 #include <cstring>
@@ -33,7 +34,7 @@ static x1q4k_e * x1q4k_build(const void * key, const void * data, int64_t k, int
     const auto * w = &wv;
     auto * e = new x1q4k_e();
     e->src = key; e->k = k; e->rows = rows; e->nsb = e->k / 256; e->npanel = e->rows / 16;
-    e->packed = (uint8_t *) aligned_alloc(64, (size_t) e->npanel * e->nsb * X1Q4K_SBB);
+    e->packed = (uint8_t *) ptq1_aligned_alloc(64, (size_t) e->npanel * e->nsb * X1Q4K_SBB);
     for (int64_t p = 0; p < e->npanel; ++p) for (int64_t sb = 0; sb < e->nsb; ++sb) {
         uint8_t * o = e->packed + ((size_t) p * e->nsb + sb) * X1Q4K_SBB;
         for (int r = 0; r < 16; ++r) {
@@ -173,7 +174,7 @@ static x1q4k_e * x1q6k_get(const ggml_tensor * w) {
     for (auto * e : x1q6k_list) if (e->src == w->data) return e;
     auto * e = new x1q4k_e();
     e->src = w->data; e->k = w->ne[0]; e->rows = w->ne[1]; e->nsb = e->k / 256; e->npanel = e->rows / 16;
-    e->packed = (uint8_t *) aligned_alloc(64, (size_t) e->npanel * e->nsb * X1Q6K_SBB);
+    e->packed = (uint8_t *) ptq1_aligned_alloc(64, (size_t) e->npanel * e->nsb * X1Q6K_SBB);
     for (int64_t p = 0; p < e->npanel; ++p) for (int64_t sb = 0; sb < e->nsb; ++sb) {
         uint8_t * o = e->packed + ((size_t) p * e->nsb + sb) * X1Q6K_SBB;
         for (int r = 0; r < 16; ++r) {

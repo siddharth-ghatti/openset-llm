@@ -122,7 +122,7 @@ static inline int ptq1k4_on(void) {
 static int ptq1p_prof_on = -1;
 static double ptq1p_prof_t[5];   // lookup (hit), quantize, barrier wait, gemm, first-use repack
 static long ptq1p_prof_n;
-static double ptq1p_prof_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+static double ptq1p_prof_now(void) { return ptq1_now(); }
 static void ptq1p_prof_dump(void) {
     const char * nm[5] = {"lookup", "quantize", "barrier", "gemm", "repack"};
     double tot = 0; for (int i = 0; i < 4; ++i) tot += ptq1p_prof_t[i];   // steady state; repack shown apart
@@ -136,10 +136,12 @@ static void ptq1p_prof_dump(void) {
 // GGML_PTQ1_THP=2 (K7): THP is not granted on a nearly full box, so take explicit hugetlbfs pages instead: one
 // MAP_HUGETLB arena sized from HugePages_Free (reserve them first: sudo sysctl vm.nr_hugepages=N), bump-allocated
 // 4 KB-aligned; a tensor that doesn't fit falls back to the normal allocation.
+// Both are Linux mechanisms: anywhere else GGML_PTQ1_THP is ignored and the weights get the normal allocation.
+#if defined(__linux__)
 static char * ptq1p_huge_base; static size_t ptq1p_huge_size, ptq1p_huge_used; static int ptq1p_huge_init;
-static pthread_mutex_t ptq1p_huge_mu = PTHREAD_MUTEX_INITIALIZER;
+static ptq1_mutex ptq1p_huge_mu = PTQ1_MUTEX_INIT;
 static void * ptq1p_alloc_huge(size_t bytes) {
-    pthread_mutex_lock(&ptq1p_huge_mu);
+    ptq1_lock(&ptq1p_huge_mu);
     if (!ptq1p_huge_init) {
         ptq1p_huge_init = 1;
         long nfree = 0; char line[256];
@@ -155,17 +157,22 @@ static void * ptq1p_alloc_huge(size_t bytes) {
     void * r = NULL;
     const size_t need = (bytes + 4095) / 4096 * 4096;
     if (ptq1p_huge_base && ptq1p_huge_used + need <= ptq1p_huge_size) { r = ptq1p_huge_base + ptq1p_huge_used; ptq1p_huge_used += need; }
-    pthread_mutex_unlock(&ptq1p_huge_mu);
+    ptq1_unlock(&ptq1p_huge_mu);
     return r;
 }
+#endif
 static void * ptq1p_alloc_packed(size_t bytes) {
+#if defined(__linux__)
     const char * thp = getenv("GGML_PTQ1_THP");
     if (thp && atoi(thp) == 2) { void * p = ptq1p_alloc_huge(bytes); if (p) return p; }
-    if (!(thp && atoi(thp) == 1)) return aligned_alloc(64, (bytes + 63) / 64 * 64);
-    const size_t huge = (size_t) 2 << 20, sz = (bytes + huge - 1) / huge * huge;
-    void * p = aligned_alloc(huge, sz);
-    if (p) madvise(p, sz, MADV_HUGEPAGE);
-    return p;
+    if (thp && atoi(thp) == 1) {
+        const size_t huge = (size_t) 2 << 20, sz = (bytes + huge - 1) / huge * huge;
+        void * p = aligned_alloc(huge, sz);
+        if (p) madvise(p, sz, MADV_HUGEPAGE);
+        return p;
+    }
+#endif
+    return ptq1_aligned_alloc(64, (bytes + 63) / 64 * 64);
 }
 
 // GGML_PTQ1_TRACE=1 (dev only, K6): every thread times the phases of every M = 1 call and the dump at exit shows
@@ -329,12 +336,12 @@ static bool ptq1p_mul_mat(const struct ggml_compute_params * params, struct ggml
 #endif
             ptq1p_init_entry(ne, src0->data, rows, k);
             ne->packed = ptq1p_alloc_packed((size_t) (ne->panel_stride * ne->npanel));
-            pthread_mutex_lock(&ptq1f_mu); ne->next = ptq1p_list; __atomic_store_n(&ptq1p_list, ne, __ATOMIC_RELEASE); pthread_mutex_unlock(&ptq1f_mu);
+            ptq1_lock(&ptq1f_mu); ne->next = ptq1p_list; __atomic_store_n(&ptq1p_list, ne, __ATOMIC_RELEASE); ptq1_unlock(&ptq1f_mu);
         }
         ggml_barrier(params->threadpool);
-        pthread_mutex_lock(&ptq1f_mu);
+        ptq1_lock(&ptq1f_mu);
         for (ptq1p_entry * it = ptq1p_list; it; it = it->next) if (it->src == src0->data) { e = it; break; }
-        pthread_mutex_unlock(&ptq1f_mu);
+        ptq1_unlock(&ptq1f_mu);
         const int64_t per = (e->npanel + nth - 1) / nth;
 #if PTQ1V_OK
         if (ptq1p_mode5()) ptq1v_repack_panels(e, PTQ1F_MIN(e->npanel, ith * per), PTQ1F_MIN(e->npanel, (ith + 1) * per)); else

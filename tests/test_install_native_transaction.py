@@ -5,9 +5,12 @@ import subprocess
 import tempfile
 import unittest
 
+from hosts import linux_host
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@linux_host
 class NativeInstallTransactionTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

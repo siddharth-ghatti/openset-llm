@@ -6,10 +6,13 @@ import sys
 import tempfile
 import unittest
 
+from hosts import linux_host
+
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ("dirname", "grep", "cut", "sed", "awk", "cat", "mkdir", "chmod", "cksum", "git")
 
 
+@linux_host
 class CachedEnginePreflightTest(unittest.TestCase):
     """A run whose engine is already built for these sources compiles nothing, so it needs no compiler."""
 

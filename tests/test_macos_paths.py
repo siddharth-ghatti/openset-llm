@@ -85,11 +85,16 @@ class MacosPaths(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('Intel Macs are not supported', result.stdout + result.stderr)
 
-    def test_linux_only_install_modes_are_refused(self):
+    def test_portable_and_prebuilt_engines_exist_for_apple_silicon(self):
         for args in (('--portable',), ('--prebuilt',), ('--bin-url', 'https://example.invalid/engine.tar.gz')):
             result = self.install('--check', *args)
-            self.assertEqual(result.returncode, 1, args)
-            self.assertIn('Linux', result.stderr, args)
+            self.assertEqual(result.returncode, 0, (args, result.stderr))
+            self.assertIn('Metal', result.stdout, args)
+
+    def test_no_prebuilt_engine_for_an_intel_mac(self):
+        result = self.install('--check', '--prebuilt', arch='x86_64')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Apple Silicon', result.stderr)
 
     def test_serve_runs_on_the_gpu_and_drafts_two_ahead(self):
         out, err = self.served()

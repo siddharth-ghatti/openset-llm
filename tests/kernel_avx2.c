@@ -75,10 +75,10 @@ static int run_case(int64_t rows, int64_t k, int64_t m) {
     for (int64_t i = 0; i < rows * nb; ++i) random_block(w + i);
     ptq1p_entry e; memset(&e, 0, sizeof e);
     ptq1a_init_entry(&e, w, rows, k);
-    e.packed = aligned_alloc(64, (size_t) ((e.panel_stride * e.npanel + 63) / 64 * 64 + 64));
+    e.packed = ptq1_aligned_alloc(64, (size_t) ((e.panel_stride * e.npanel + 63) / 64 * 64 + 64));
     ptq1a_repack_panels(&e, 0, e.npanel);
     const size_t cb = ptq1p_col_bytes(k);
-    uint8_t * acts = aligned_alloc(64, (cb * (size_t) m + 63) / 64 * 64), * acts_ref = aligned_alloc(64, (cb + 63) / 64 * 64);
+    uint8_t * acts = ptq1_aligned_alloc(64, (cb * (size_t) m + 63) / 64 * 64), * acts_ref = ptq1_aligned_alloc(64, (cb + 63) / 64 * 64);
     float * x = malloc((size_t) (k * m) * sizeof(float));
     int bad = 0;
     for (int64_t t = 0; t < m; ++t) {
@@ -121,7 +121,7 @@ static int run_case(int64_t rows, int64_t k, int64_t m) {
         if (memcmp(out, ref, (size_t) (rows * m) * sizeof(float)) != 0) { printf("FAIL small-batch kernel M=%lld rows=%lld k=%lld\n", (long long) m, (long long) rows, (long long) k); ++bad; }
         if (!isnan(out[rows * m])) { printf("FAIL small-batch kernel wrote past the last row\n"); ++bad; }
     }
-    free(w); free(e.packed); free(acts); free(acts_ref); free(x); free(ref); free(out);
+    free(w); ptq1_aligned_free(e.packed); ptq1_aligned_free(acts); ptq1_aligned_free(acts_ref); free(x); free(ref); free(out);
     return bad;
 }
 

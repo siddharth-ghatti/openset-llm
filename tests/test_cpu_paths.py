@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+from hosts import linux_host
+
 ROOT = Path(__file__).resolve().parents[1]
 BASE = 'fpu sse sse2 ssse3 sse4_1 sse4_2 popcnt avx'
 AVX2 = BASE + ' fma f16c avx2 bmi2'
@@ -20,6 +22,7 @@ CPUS = {
 }
 
 
+@linux_host
 class CpuPaths(unittest.TestCase):
     """install.sh --check and serve read the CPU flags from /proc/cpuinfo; a grep in front of the real one answers
     for that file, so every CPU class can be checked on any machine."""

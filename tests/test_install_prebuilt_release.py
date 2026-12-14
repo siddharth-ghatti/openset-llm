@@ -8,10 +8,13 @@ import tarfile
 import tempfile
 import unittest
 
+from hosts import linux_host
+
 ROOT = Path(__file__).resolve().parents[1]
 TARBALL = 'openset-llm-linux-x86_64.tar.gz'
 
 
+@linux_host
 class PrebuiltRelease(unittest.TestCase):
     """./install.sh --prebuilt: the release tarball is installed only if its checksum matches SHA256SUMS and it was
     built from the same engine sources as this checkout. Otherwise the working engine stays as it was."""

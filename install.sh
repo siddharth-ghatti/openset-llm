@@ -5,6 +5,7 @@
 #                                #   (Linux x86-64 / ARM64, or macOS on Apple Silicon: a Metal GPU build, 16 GB+ RAM)
 #   ./install.sh --portable      # build one binary set for every x86-64 CPU (picks the best kernel at run time:
 #                                #   AVX-512 where the CPU has it, the 256-bit AVX2 / AVX-VNNI kernels where it does not)
+#                                #   On a Mac: one engine for every Apple Silicon chip (M1 and newer), not tuned to this one
 #   ./install.sh --prebuilt      # fetch the engine built for the latest release instead of building (no compiler
 #                                #   needed; checksum verified; must match this checkout's engine sources)
 #   ./install.sh --bin-url URL   # fetch a prebuilt tarball (made by scripts/package.sh) instead of building
@@ -35,8 +36,13 @@ MIN_RAM_KB_MAC=15000000
 OS=$(uname -s)
 
 PORTABLE=0; BIN_URL=${OPENSET_LLM_BIN_URL:-}; MTP=1; CHECK_ONLY=0; MODEL_ONLY=0; PREBUILT=0; ENGINE_ID_ONLY=0
-RELEASE_URL=${OPENSET_LLM_RELEASE_URL:-https://github.com/opensetlabs/openset-llm/releases/latest/download}
-RELEASE_TARBALL=openset-llm-linux-x86_64.tar.gz
+RELEASE_URL=${OPENSET_LLM_RELEASE_URL:-https://github.com/${OPENSET_LLM_REPO:-siddharth-ghatti/openset-llm}/releases/latest/download}
+# the engine --prebuilt fetches: one per platform a release is built for ("" = none for this machine)
+case $OS-$(uname -m) in
+  Linux-x86_64|Linux-amd64) RELEASE_TARBALL=openset-llm-linux-x86_64.tar.gz ;;
+  Darwin-arm64) RELEASE_TARBALL=openset-llm-macos-arm64.tar.gz ;;
+  *) RELEASE_TARBALL= ;;
+esac
 while [ $# -gt 0 ]; do
   case $1 in
     --portable) PORTABLE=1 ;;
@@ -57,14 +63,14 @@ done
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }   # macOS before 15 has only shasum
 # What the engine is built from: the pinned fork commit, the patches and the kernels. Not this script, not the docs.
 engine_id() { echo "$FORK_SHA $(cat "$HERE/patches/apply.sh" "$HERE"/patches/*.patch "$HERE"/kernels/* | cksum | cut -d' ' -f1)"; }
 if [ "$ENGINE_ID_ONLY" = 1 ]; then engine_id; exit 0; fi
 if [ "$PREBUILT" = 1 ]; then
   [ -z "$BIN_URL" ] || die "--prebuilt and --bin-url cannot be used together"
   [ "$PORTABLE" = 0 ] || die "--prebuilt and --portable cannot be used together"
-  { [ "$OS" = Linux ] && case $(uname -m) in x86_64|amd64) true ;; *) false ;; esac; } \
-    || die "prebuilt engines exist for x86-64 Linux only; run plain ./install.sh to build here"
+  [ -n "$RELEASE_TARBALL" ] || die "prebuilt engines exist for x86-64 Linux and Apple Silicon Macs only; run plain ./install.sh to build here"
   BIN_URL=$RELEASE_URL/$RELEASE_TARBALL
 fi
 
@@ -150,10 +156,6 @@ cpu_path() {
   esac
 }
 case $OS in Linux|Darwin) ;; *) die "Linux or macOS (Apple Silicon) only." ;; esac
-if [ "$OS" = Darwin ]; then
-  [ "$PORTABLE" = 0 ] || die "--portable builds the x86-64 Linux kernel set; on a Mac run plain ./install.sh"
-  [ -z "$BIN_URL" ] || die "prebuilt engines exist for x86-64 Linux only; on a Mac run plain ./install.sh"
-fi
 CPU=$(cpu_path); CPU_KIND=${CPU%%|*}
 if [ "$OS" = Darwin ]; then
   say "CPU: $(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m)"
@@ -313,7 +315,7 @@ elif [ -n "$BIN_URL" ]; then
        Releases before 0.3.3 carry no prebuilt engine. Run plain ./install.sh to build the engine here instead."
     sums=$(curl -fsSL --retry 3 "$RELEASE_URL/SHA256SUMS") || die "could not download $RELEASE_URL/SHA256SUMS"
     want=$(printf '%s\n' "$sums" | awk -v f="$RELEASE_TARBALL" '$2 == f || $2 == "*" f {print $1; exit}')
-    got=$(sha256sum "$BIN_STAGE/.download" | cut -d' ' -f1)
+    got=$(sha256 "$BIN_STAGE/.download")
     [ -n "$want" ] && [ "$want" = "$got" ] || die "checksum mismatch for $RELEASE_TARBALL (expected ${want:-no entry in SHA256SUMS}, got $got); nothing was installed"
     tar -xzf "$BIN_STAGE/.download" -C "$BIN_STAGE" --strip-components=1 || die "could not unpack $BIN_URL"
     rm -f "$BIN_STAGE/.download"
@@ -351,7 +353,14 @@ if [ "$BUILD" = 1 ]; then
   sh "$HERE/patches/apply.sh" "$SRC"
   gen=(); command -v ninja >/dev/null && gen=(-G Ninja)
   common=(-DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF)
-  if [ "$OS" = Darwin ]; then
+  if [ "$OS" = Darwin ] && [ "$PORTABLE" = 1 ]; then
+    # one static engine for every Apple Silicon Mac: the compiler's own arm64 baseline is the M1, which has the
+    # dot-product instructions the NEON kernel (./serve --cpu) needs
+    # LLAMA_OPENSSL=OFF: cmake would link Homebrew's OpenSSL where it finds one, and another Mac does not have it
+    # (the server speaks plain HTTP on this machine; nothing here downloads through the engine)
+    say "Building for Apple Silicon (Metal; portable: M1 and newer)"
+    flags=(-DGGML_METAL=ON -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_OPENSSL=OFF)
+  elif [ "$OS" = Darwin ]; then
     say "Building for Apple Silicon (Metal)"
     flags=(-DGGML_METAL=ON -DGGML_NATIVE=ON -DBUILD_SHARED_LIBS=OFF)
   elif [ "$PORTABLE" = 1 ]; then
@@ -431,7 +440,7 @@ get() {   # repo file dest [revision [sha256]]
        The partial download was removed; run ./install.sh again to fetch it, or try another network."
   fi
   if [ -n "${5:-}" ]; then
-    local got; got=$(sha256sum "$3.part" | cut -d' ' -f1)
+    local got; got=$(sha256 "$3.part")
     if [ "$got" != "$5" ]; then
       rm -f "$3.part"
       die "$2 does not match its published checksum (expected $5, got $got).

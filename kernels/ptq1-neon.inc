@@ -27,7 +27,7 @@
 #define PTQ1A_NEON 1
 #define PTQ1A_VNNI 1
 #include <arm_neon.h>
-#include <pthread.h>
+#include "ptq1-os.h"
 
 #define PTQ1A_ROWS 4
 #define PTQ1A_UNIT 16                // k per 16-byte unit

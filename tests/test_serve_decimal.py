@@ -5,9 +5,12 @@ import subprocess
 import tempfile
 import unittest
 
+from hosts import linux_host
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@linux_host
 class DecimalServeOptions(unittest.TestCase):
     def test_zero_padded_context_and_streams_use_decimal_arithmetic(self):
         with tempfile.TemporaryDirectory() as tmp:

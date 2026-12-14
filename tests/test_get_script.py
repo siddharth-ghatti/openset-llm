@@ -1,4 +1,5 @@
 import io
+import re
 import os
 from pathlib import Path
 import shutil
@@ -8,6 +9,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# the repository get.sh installs from unless OPENSET_LLM_REPO names another
+REPO = re.search(r'OPENSET_LLM_REPO:-([\w.-]+/[\w.-]+)\}', (ROOT / 'get.sh').read_text()).group(1)
 
 
 class GetScript(unittest.TestCase):
@@ -85,7 +88,7 @@ class GetScript(unittest.TestCase):
         self.assertIn('Start it:', result.stdout)
         # install.sh ran with --prebuilt, against the assets of that same release
         self.assertEqual((self.work / 'install.log').read_text().strip(),
-                         '--prebuilt|https://github.com/opensetlabs/openset-llm/releases/download/v9.8.7')
+                         f'--prebuilt|https://github.com/{REPO}/releases/download/v9.8.7')
         self.assertIn('archive/refs/tags/v9.8.7.tar.gz', (self.work / 'curl.log').read_text())
         self.assertEqual(self.launcher().stdout.strip(), 'start new')
         self.assertEqual(self.launcher('--port', '9000').stdout.strip(), 'start new --port 9000')
@@ -268,7 +271,7 @@ class GetScript(unittest.TestCase):
 
     def test_unsupported_machines_are_told_to_build_from_source(self):
         self.release()
-        for extra, message in (({'FAKE_ARCH': 'aarch64'}, 'x86-64 only'), ({'FAKE_OS': 'Darwin'}, 'for Linux'),
+        for extra, message in (({'FAKE_ARCH': 'aarch64'}, 'x86-64 only'), ({'FAKE_OS': 'FreeBSD'}, 'for Linux and macOS'),
                                ({'FAKE_GLIBC': '2.31'}, 'older than'), ({'FAKE_GLIBC': '2.9'}, 'older than')):
             with self.subTest(extra=extra):
                 result = self.get(**extra)
@@ -279,6 +282,28 @@ class GetScript(unittest.TestCase):
         for glibc in ('2.35', '2.36', '2.41'):
             with self.subTest(glibc=glibc):
                 self.assertEqual(self.get(FAKE_GLIBC=glibc).returncode, 0)
+
+    def test_apple_silicon_is_installed_without_a_glibc_check(self):
+        self.release()
+        (self.tools / 'getconf').unlink()   # a Mac has no glibc to ask about
+        result = self.get(FAKE_OS='Darwin', FAKE_ARCH='arm64')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--prebuilt', (self.work / 'install.log').read_text())
+        self.assertEqual(self.launcher().stdout.strip(), 'start new')
+
+    def test_intel_macs_are_refused(self):
+        self.release()
+        result = self.get(FAKE_OS='Darwin', FAKE_ARCH='x86_64')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Apple Silicon only', result.stderr)
+        self.assertFalse(self.app.exists())
+
+    def test_update_comes_from_the_repository_that_installed_it(self):
+        self.release()
+        self.assertEqual(self.get(OPENSET_LLM_REPO='someone/their-fork').returncode, 0)
+        launcher = (self.bindir / 'openset-llm').read_text()
+        self.assertIn("REPO='someone/their-fork'", launcher)
+        self.assertIn('https://github.com/someone/their-fork/archive/refs/tags/', (self.work / 'curl.log').read_text())
 
     def test_unexpected_release_name_is_refused(self):
         self.release()

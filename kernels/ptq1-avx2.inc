@@ -37,7 +37,7 @@
 #if defined(__AVX2__) && defined(__FMA__) && defined(__F16C__)
 #define PTQ1A_OK 1
 #include <immintrin.h>
-#include <pthread.h>
+#include "ptq1-os.h"
 #if defined(PTQ1A_FORCE_MADD)             // test builds: the vpmaddubsw dot on a VNNI machine (identity of the two dots)
 #define PTQ1A_VNNI 0
 #elif defined(__AVXVNNI__)
@@ -453,7 +453,7 @@ static void ptq1a_gemm(const ptq1p_entry * e, const uint8_t * acts, size_t cb, i
 
 #if PTQ1A_OK && !defined(PTQ1F_NO_GGML)
 static ptq1p_entry * ptq1a_list = NULL;
-static pthread_mutex_t ptq1a_mu = PTHREAD_MUTEX_INITIALIZER;
+static ptq1_mutex ptq1a_mu = PTQ1_MUTEX_INIT;
 static int ptq1a_smallm_cache = -1;
 static inline int ptq1a_smallm(void) {   // tokens per call up to which the in-register kernel runs
     if (ptq1a_smallm_cache < 0) { const char * s = getenv("GGML_PTQ1_AVX2_SMALLM"); ptq1a_smallm_cache = s ? atoi(s) : 8; }
@@ -477,8 +477,8 @@ static bool ptq1a_mul_mat(const struct ggml_compute_params * params, struct ggml
             ptq1p_entry * ne = calloc(1, sizeof(*ne));
             ptq1a_init_entry(ne, src0->data, rows, k);
             // + 64: the kernels load the scale vector of the group after the last one (and never use it)
-            ne->packed = aligned_alloc(64, (size_t) ((ne->panel_stride * ne->npanel + 63) / 64 * 64 + 64));
-            pthread_mutex_lock(&ptq1a_mu); ne->next = ptq1a_list; __atomic_store_n(&ptq1a_list, ne, __ATOMIC_RELEASE); pthread_mutex_unlock(&ptq1a_mu);
+            ne->packed = ptq1_aligned_alloc(64, (size_t) ((ne->panel_stride * ne->npanel + 63) / 64 * 64 + 64));
+            ptq1_lock(&ptq1a_mu); ne->next = ptq1a_list; __atomic_store_n(&ptq1a_list, ne, __ATOMIC_RELEASE); ptq1_unlock(&ptq1a_mu);
         }
         ggml_barrier(params->threadpool);
         for (ptq1p_entry * it = __atomic_load_n(&ptq1a_list, __ATOMIC_ACQUIRE); it; it = it->next) if (it->src == src0->data) { e = it; break; }

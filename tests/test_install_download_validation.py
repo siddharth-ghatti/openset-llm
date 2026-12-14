@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+from hosts import linux_host
+
 ROOT = Path(__file__).resolve().parents[1]
 
 MODEL_FILE = "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
@@ -12,6 +14,7 @@ MODEL_FILE = "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
 GGUF_STUB = b"GGUF" + (3).to_bytes(4, "little") + b"\x00stub weights"
 
 
+@linux_host
 class InstallRegression(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
