@@ -72,7 +72,7 @@ jobs:
               $reply = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8097/v1/chat/completions -ContentType 'application/json' -Body $body
               $text = $reply.choices[0].message.content
               if (-not $text) { throw "empty reply (GGML_PTQ1_FAST=$mode)" }
-              "GGML_PTQ1_FAST=$mode  $([math]::Round($reply.timings.predicted_per_second, 1)) tok/s  $text"
+              Write-Host "GGML_PTQ1_FAST=$mode  $([math]::Round($reply.timings.predicted_per_second, 1)) tok/s  $text"
               return $text
             } finally {
               Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -81,7 +81,7 @@ jobs:
           }
           $ours = Ask '1'
           $fork = Ask '0'
-          if ($ours[-1] -ne $fork[-1]) { 'note: the two kernels gave different text (the float summation order differs)' }
+          if ($ours -ne $fork) { 'note: the two kernels gave different text (the float summation order differs)' }
       - name: Pack, then install the packed engine somewhere else
         shell: pwsh
         run: |
